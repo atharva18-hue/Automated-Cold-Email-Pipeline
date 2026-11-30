@@ -15,7 +15,8 @@ from email.mime.application import MIMEApplication
 SMTP_SERVER = 'smtp.gmail.com'
 SMTP_PORT = 587
 SENDER_EMAIL = 'atharvachavhan18@gmail.com'
-APP_PASSWORD = 'ccfbudvkzretumns'  # Gmail App Password
+# Gmail app password is read from the environment — never commit it to the repo.
+APP_PASSWORD = os.getenv("GMAIL_APP_PASSWORD")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CSV_PATH = os.path.join(BASE_DIR, 'Data', 'recipients_list.csv')
@@ -143,12 +144,19 @@ def main():
     # Load CSV
     with open(CSV_PATH, 'r', encoding='utf-8') as f:
         reader = list(csv.DictReader(f))
+    if not reader:
+        log("[FATAL] No recipients found in recipients_list.csv.")
+        return
     total = len(reader)
     log(f"[DEBUG] Loaded {total} recipients.")
 
     # SMTP setup
     server = None
     if not PREVIEW_MODE:
+        if not APP_PASSWORD:
+            log("[FATAL] GMAIL_APP_PASSWORD environment variable is not set. "
+                "Set it to your Gmail app password (never commit it to the repo).")
+            return
         server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
         server.starttls()
         server.login(SENDER_EMAIL, APP_PASSWORD)
