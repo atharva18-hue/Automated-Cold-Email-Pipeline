@@ -1,5 +1,6 @@
 import smtplib
 import csv
+import re
 import time
 import random
 import os
@@ -101,8 +102,34 @@ def create_email_message(recipient, subject_template, body_template):
         log(f"[WARN] Resume not found at {RESUME_PATH}")
     return msg
 
+# A real address shape: "name@domain.tld". The old check ('@' in email)
+# let through addresses like "a@b" that Gmail then rejects after retries.
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
 def is_valid_email(email):
-    return bool(email) and '@' in email
+    return bool(email) and bool(EMAIL_RE.match(email.strip()))
+
+
+def _is_transient_smtp_error(exc):
+    """True only if retrying the send could plausibly succeed.
+
+    Permanent failures (rejected recipient, 5xx SMTP codes) used to be
+    retried MAX_RETRIES times with a 15s sleep each — wasted minutes per
+    bad address. Transient failures (dropped connection, 4xx codes)
+    are still retried.
+    """
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return False  # Gmail refused the recipient: retrying will not help
+    if isinstance(exc, (smtplib.SMTPServerDisconnected,
+                       smtplib.SMTPConnectError,
+                       smtplib.SMTPHeloError,
+                       TimeoutError, ConnectionError)):
+        return True
+    code = getattr(exc, "smtp_code", None)
+    if isinstance(code, int):
+        return 400 <= code < 500
+    return True  # unknown error: keep the old retry behaviour
 
 def send_email(recipient, subject_template, body_template, server):
     """Send one email (with retries)."""
@@ -124,6 +151,9 @@ def send_email(recipient, subject_template, body_template, server):
             return True
 
         except Exception as e:
+            if not _is_transient_smtp_error(e):
+                log(f"⛔ Permanent failure for {email}: {e} (not retrying)")
+                return False
             log(f"⚠️ Attempt {attempt} failed for {email}: {e}")
             if attempt < MAX_RETRIES:
                 time.sleep(RETRY_DELAY)
